@@ -26,6 +26,9 @@ module.exports = async function handler(req, res) {
     return res.status(200).end();
   }
 
+  const query = req.query || {};
+  const body = req.body || {};
+
   try {
     const client = await getMongoClient();
     const db = client.db('hrs_crm');
@@ -34,7 +37,7 @@ module.exports = async function handler(req, res) {
     // -------------------------------------------------------------
     // GET: FETCH SCRAPER AUDIT LOGS FOR ADMIN PANEL
     // -------------------------------------------------------------
-    if (req.method === 'GET' && req.query.action === 'get_scraper_logs') {
+    if (req.method === 'GET' && query.action === 'get_scraper_logs') {
       const scraperCol = db.collection('scraper_logs');
       const logs = await scraperCol.find({}).sort({ timestamp: -1 }).limit(100).toArray();
       const totalDoc = await scraperCol.aggregate([
@@ -48,12 +51,18 @@ module.exports = async function handler(req, res) {
     // GET: FETCH USER CLOUD CRM DATA
     // -------------------------------------------------------------
     if (req.method === 'GET') {
-      const phone = (req.query.phone || '').replace(/\D/g, '');
-      const email = (req.query.email || '').toLowerCase().trim();
-      const licenseKey = (req.query.licenseKey || '').toUpperCase().trim();
+      const phone = (query.phone || '').replace(/\D/g, '');
+      const email = (query.email || '').toLowerCase().trim();
+      const licenseKey = (query.licenseKey || '').toUpperCase().trim();
 
       const orClauses = [];
-      if (phone && phone.length >= 10) orClauses.push({ phone });
+      const tenDigitPhone = phone.slice(-10);
+      if (tenDigitPhone.length === 10) {
+        orClauses.push({ phone: tenDigitPhone });
+        orClauses.push({ phone: { $regex: tenDigitPhone + '$' } });
+      } else if (phone) {
+        orClauses.push({ phone });
+      }
       if (email && email.includes('@')) orClauses.push({ email });
       if (licenseKey) orClauses.push({ licenseKey });
 
@@ -109,7 +118,13 @@ module.exports = async function handler(req, res) {
       const settings = data.settings || {};
 
       const orClauses = [];
-      if (phone && phone.length >= 10) orClauses.push({ phone });
+      const tenDigitPhone = phone.slice(-10);
+      if (tenDigitPhone.length === 10) {
+        orClauses.push({ phone: tenDigitPhone });
+        orClauses.push({ phone: { $regex: tenDigitPhone + '$' } });
+      } else if (phone) {
+        orClauses.push({ phone });
+      }
       if (email && email.includes('@')) orClauses.push({ email });
       if (licenseKey) orClauses.push({ licenseKey });
 

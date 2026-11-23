@@ -263,11 +263,13 @@
   <!-- Scripts -->
   <script>
     const LS_USER = 'osp_auth_user';
+    const LS_LEADS = 'osp_leads_vault';
+    const LS_SETTINGS = 'osp_settings';
+    const LS_ORDERS = 'osp_orders_db';
+
     function redirectToCrm() {
       window.location.href = window.location.protocol === 'file:' ? 'crm.html' : '/crm';
     }
-
-    const LS_ORDERS = 'osp_orders_db';
 
     // Auto-redirect if already logged in (allows ?logout=1 or ?new=1 to reset)
     document.addEventListener('DOMContentLoaded', () => {
@@ -513,7 +515,15 @@
               }
               if (syncData.settings && typeof syncData.settings === 'object') {
                 const curSettings = JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}');
-                localStorage.setItem(LS_SETTINGS, JSON.stringify({ ...curSettings, ...syncData.settings }));
+                const mergedSettings = { ...curSettings, ...syncData.settings };
+                localStorage.setItem(LS_SETTINGS, JSON.stringify(mergedSettings));
+                if (mergedSettings.geminiKey || mergedSettings.aiApiKey) {
+                  const k = mergedSettings.geminiKey || mergedSettings.aiApiKey;
+                  localStorage.setItem('osp_byok_keys', JSON.stringify({ gemini: k }));
+                }
+                if (mergedSettings.onboardingCompleted) {
+                  localStorage.setItem('osp_onboarding_completed', 'true');
+                }
               }
             }
           }
@@ -653,6 +663,34 @@
       localStorage.setItem(LS_USER, JSON.stringify(authPayload));
       localStorage.setItem('osp_license_paid', 'true');
       localStorage.setItem('osp_onboarding_completed', 'true');
+
+      // Sync existing leads & settings for this license from Cloud MongoDB Atlas if available
+      try {
+        const syncQuery = new URLSearchParams();
+        if (key) syncQuery.set('licenseKey', key);
+        if (email) syncQuery.set('email', email);
+
+        const syncResp = await fetch(`/api/sync?${syncQuery.toString()}`);
+        if (syncResp.ok) {
+          const syncData = await syncResp.json();
+          if (syncData.success && syncData.exists) {
+            if (Array.isArray(syncData.leads) && syncData.leads.length > 0) {
+              localStorage.setItem(LS_LEADS, JSON.stringify(syncData.leads));
+            }
+            if (syncData.settings && typeof syncData.settings === 'object') {
+              const curSettings = JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}');
+              const mergedSettings = { ...curSettings, ...syncData.settings };
+              localStorage.setItem(LS_SETTINGS, JSON.stringify(mergedSettings));
+              if (mergedSettings.geminiKey || mergedSettings.aiApiKey) {
+                const k = mergedSettings.geminiKey || mergedSettings.aiApiKey;
+                localStorage.setItem('osp_byok_keys', JSON.stringify({ gemini: k }));
+              }
+            }
+          }
+        }
+      } catch (syncErr) {
+        console.warn("Activate sync err:", syncErr);
+      }
 
       showAlert("License activated successfully! Launching your CRM...", "success");
       setTimeout(() => {

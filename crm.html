@@ -3315,12 +3315,37 @@
                 }
                 if (window.selectedObProvider) s.aiProvider = window.selectedObProvider;
                 if (window.selectedObNiche) s.selectedNiche = window.selectedObNiche;
+                s.onboardingCompleted = true;
                 localStorage.setItem(LS_SETTINGS, JSON.stringify(s));
+                if (apiKey) {
+                    localStorage.setItem('osp_byok_keys', JSON.stringify({ gemini: apiKey }));
+                }
             } catch (e) {}
 
             localStorage.setItem('osp_onboarding_completed', 'true');
             const gatekeeper = document.getElementById('onboardingGatekeeper');
             if (gatekeeper) gatekeeper.classList.add('hidden');
+
+            // CRITICAL CLOUD PERSISTENCE: Sync setup & AI key to MongoDB Atlas immediately!
+            if (currentUser) {
+                const phone = (currentUser.phone || sPhone || '').replace(/\D/g, '');
+                const email = (currentUser.email || sEmail || '').toLowerCase().trim();
+                const licenseKey = (currentUser.licenseKey || '').trim();
+
+                if (apiKey) {
+                    currentUser.geminiKey = apiKey;
+                    try { localStorage.setItem(LS_USER, JSON.stringify(currentUser)); } catch(e) {}
+                    fetch('/api/auth?action=save_key', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ key: apiKey, geminiKey: apiKey, phone, email, licenseKey })
+                    }).catch(err => console.warn("Onboard key sync err:", err));
+                }
+
+                if (typeof pushLeadsToCloud === 'function') {
+                    pushLeadsToCloud(true);
+                }
+            }
 
             if (typeof confetti === 'function') {
                 confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
@@ -4311,11 +4336,12 @@ function getInitialGlobalLeads() {
                 console.error("Vault read error:", e);
             }
 
-            // Fresh initial load
+            // Fresh initial load on clean browser / new device
             leadsVault = defaults;
             window.leadsVault = leadsVault;
-            saveLeadsToStore();
-            syncWithCloudLeads();
+            try { localStorage.setItem(LS_LEADS, JSON.stringify(leadsVault)); } catch (e) {}
+            // Pull user's real saved pipeline from Cloud MongoDB Atlas first before pushing any defaults!
+            syncWithCloudLeads(true);
         }
 
         let _cloudSyncTimeout = null;
@@ -4330,11 +4356,11 @@ function getInitialGlobalLeads() {
             // Debounced Cross-Device Cloud Sync to MongoDB Atlas
             if (_cloudSyncTimeout) clearTimeout(_cloudSyncTimeout);
             _cloudSyncTimeout = setTimeout(() => {
-                pushLeadsToCloud();
+                pushLeadsToCloud(false);
             }, 1200);
         }
 
-        async function pushLeadsToCloud() {
+        async function pushLeadsToCloud(immediate = false) {
             try {
                 if (!currentUser) return;
                 const phone = (currentUser.phone || '').replace(/\D/g, '');
@@ -4343,24 +4369,52 @@ function getInitialGlobalLeads() {
                 if (!phone && !email && !licenseKey) return;
 
                 const curSettings = JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}');
+                const payload = JSON.stringify({
+                    phone,
+                    email,
+                    licenseKey,
+                    leads: leadsVault,
+                    settings: curSettings
+                });
+
+                if (immediate && navigator.sendBeacon) {
+                    const blob = new Blob([payload], { type: 'application/json' });
+                    navigator.sendBeacon('/api/sync', blob);
+                    return;
+                }
 
                 await fetch('/api/sync', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        phone,
-                        email,
-                        licenseKey,
-                        leads: leadsVault,
-                        settings: curSettings
-                    })
+                    body: payload,
+                    keepalive: true
                 });
             } catch (e) {
                 console.warn("Cloud push error:", e);
             }
         }
 
-        async function syncWithCloudLeads() {
+        // Zero Data Loss Listeners: Flush sync immediately on laptop lid close or tab exit
+        window.addEventListener('beforeunload', () => {
+            if (_cloudSyncTimeout) {
+                clearTimeout(_cloudSyncTimeout);
+                _cloudSyncTimeout = null;
+                pushLeadsToCloud(true);
+            }
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden' && _cloudSyncTimeout) {
+                clearTimeout(_cloudSyncTimeout);
+                _cloudSyncTimeout = null;
+                pushLeadsToCloud(true);
+            }
+        });
+        window.addEventListener('online', () => {
+            pushLeadsToCloud(true);
+            syncWithCloudLeads(false);
+        });
+
+        async function syncWithCloudLeads(isColdBoot = false) {
             try {
                 if (!currentUser) return;
                 const phone = (currentUser.phone || '').replace(/\D/g, '');
@@ -4378,44 +4432,73 @@ function getInitialGlobalLeads() {
                 if (!resp.ok) return;
                 const data = await resp.json();
 
-                if (data.success && data.exists && Array.isArray(data.leads) && data.leads.length > 0) {
-                    let changed = false;
-                    const cloudMap = new Map();
-                    data.leads.forEach(cl => {
-                        const k = cl.id || cl.business_name || cl.name;
-                        if (k) cloudMap.set(k, cl);
-                    });
+                if (data.success && data.exists) {
+                    // 1. Sync User Custom Pipeline Leads
+                    if (Array.isArray(data.leads) && data.leads.length > 0) {
+                        if (isColdBoot) {
+                            // On new device/clean browser, adopt user's cloud pipeline directly
+                            leadsVault = data.leads;
+                            window.leadsVault = leadsVault;
+                            try { localStorage.setItem(LS_LEADS, JSON.stringify(leadsVault)); } catch(e) {}
+                            if (typeof loadStats === 'function') loadStats();
+                            if (typeof loadLeads === 'function') loadLeads();
+                        } else {
+                            let changed = false;
+                            const cloudMap = new Map();
+                            data.leads.forEach(cl => {
+                                const k = cl.id || cl.business_name || cl.name;
+                                if (k) cloudMap.set(k, cl);
+                            });
 
-                    // Merge cloud progress (statuses, pitches, timestamps) into local vault
-                    leadsVault.forEach(localLead => {
-                        const k = localLead.id || localLead.business_name || localLead.name;
-                        if (cloudMap.has(k)) {
-                            const cl = cloudMap.get(k);
-                            if (cl.status && cl.status !== localLead.status) {
-                                localLead.status = cl.status;
-                                changed = true;
+                            // Merge cloud progress (statuses, pitches, timestamps, notes) into local vault
+                            leadsVault.forEach(localLead => {
+                                const k = localLead.id || localLead.business_name || localLead.name;
+                                if (cloudMap.has(k)) {
+                                    const cl = cloudMap.get(k);
+                                    if (cl.status && cl.status !== localLead.status) {
+                                        localLead.status = cl.status;
+                                        changed = true;
+                                    }
+                                    if (cl.sent_at) localLead.sent_at = cl.sent_at;
+                                    if (cl.email_sent_at) localLead.email_sent_at = cl.email_sent_at;
+                                    if (cl.pitch) localLead.pitch = cl.pitch;
+                                    if (cl.notes) localLead.notes = cl.notes;
+                                }
+                            });
+
+                            // Add custom leads added from other devices
+                            data.leads.forEach(cl => {
+                                const k = cl.id || cl.business_name || cl.name;
+                                if (!leadsVault.some(l => (l.id || l.business_name || l.name) === k)) {
+                                    leadsVault.unshift(cl);
+                                    changed = true;
+                                }
+                            });
+
+                            if (changed) {
+                                window.leadsVault = leadsVault;
+                                try { localStorage.setItem(LS_LEADS, JSON.stringify(leadsVault)); } catch(e) {}
+                                if (typeof loadStats === 'function') loadStats();
+                                if (typeof loadLeads === 'function') loadLeads();
                             }
-                            if (cl.sent_at) localLead.sent_at = cl.sent_at;
-                            if (cl.email_sent_at) localLead.email_sent_at = cl.email_sent_at;
-                            if (cl.pitch) localLead.pitch = cl.pitch;
-                            if (cl.notes) localLead.notes = cl.notes;
                         }
-                    });
+                    }
 
-                    // Add custom leads added from other devices
-                    data.leads.forEach(cl => {
-                        const k = cl.id || cl.business_name || cl.name;
-                        if (!leadsVault.some(l => (l.id || l.business_name || l.name) === k)) {
-                            leadsVault.unshift(cl);
-                            changed = true;
+                    // 2. Sync User Custom Settings & AI Keys across devices
+                    if (data.settings && typeof data.settings === 'object' && Object.keys(data.settings).length > 0) {
+                        const curSettings = JSON.parse(localStorage.getItem(LS_SETTINGS) || '{}');
+                        const mergedSettings = { ...curSettings, ...data.settings };
+                        localStorage.setItem(LS_SETTINGS, JSON.stringify(mergedSettings));
+                        if (mergedSettings.geminiKey || mergedSettings.aiApiKey) {
+                            const k = mergedSettings.geminiKey || mergedSettings.aiApiKey;
+                            localStorage.setItem('osp_byok_keys', JSON.stringify({ gemini: k }));
                         }
-                    });
-
-                    if (changed) {
-                        window.leadsVault = leadsVault;
-                        try { localStorage.setItem(LS_LEADS, JSON.stringify(leadsVault)); } catch(e) {}
-                        if (typeof loadStats === 'function') loadStats();
-                        if (typeof loadLeads === 'function') loadLeads();
+                        if (mergedSettings.onboardingCompleted) {
+                            localStorage.setItem('osp_onboarding_completed', 'true');
+                            const gatekeeper = document.getElementById('onboardingGatekeeper');
+                            if (gatekeeper) gatekeeper.classList.add('hidden');
+                        }
+                        if (typeof loadSettings === 'function') loadSettings();
                     }
                 }
             } catch (err) {
@@ -6267,6 +6350,15 @@ Return ONLY a valid JSON array of objects. Do NOT include markdown code fences o
                 if (firstAllowed) initialSvc = firstAllowed;
             }
             selectStudioService(initialSvc);
+
+            // Restore recent cached scraper discoveries if user re-opens tab
+            try {
+                const cachedDiscovery = JSON.parse(localStorage.getItem('osp_discovered_studio_leads') || '{}');
+                if (cachedDiscovery && Array.isArray(cachedDiscovery.leads) && cachedDiscovery.leads.length > 0 && (!discoveredStudioLeads || discoveredStudioLeads.length === 0)) {
+                    discoveredStudioLeads = cachedDiscovery.leads;
+                    renderStudioDiscoveredLeads(discoveredStudioLeads, cachedDiscovery.query || 'Saved Search');
+                }
+            } catch(e) {}
         }
 
         function selectStudioCountry(countryId) {
@@ -6800,6 +6892,9 @@ Return ONLY a valid JSON array of objects. Do NOT include markdown code fences o
             await new Promise(r => setTimeout(r, 650));
 
             discoveredStudioLeads = discoveredLeads;
+            try {
+                localStorage.setItem('osp_discovered_studio_leads', JSON.stringify({ query, leads: discoveredStudioLeads }));
+            } catch(e) {}
 
             // Log activity to MongoDB for Admin Monitor
             try {
@@ -7015,6 +7110,7 @@ Return ONLY a valid JSON array of objects. Do NOT include markdown code fences o
 
         function resetStudioScraper() {
             discoveredStudioLeads = [];
+            try { localStorage.removeItem('osp_discovered_studio_leads'); } catch(e) {}
             const hub = document.getElementById('scraperStudioResultsHub');
             if (hub) hub.classList.add('hidden');
             rebuildScraperQuery();

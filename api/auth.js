@@ -26,7 +26,9 @@ module.exports = async function handler(req, res) {
     return res.status(200).end();
   }
 
-  const action = (req.query.action || (req.body && req.body.action) || '').toLowerCase();
+  const query = req.query || {};
+  const body = req.body || {};
+  const action = (query.action || body.action || '').toLowerCase();
 
   try {
     const client = await getMongoClient();
@@ -62,12 +64,21 @@ module.exports = async function handler(req, res) {
         geminiKey: geminiKey || undefined,
         updatedAt: new Date()
       };
+      if (!userDoc.geminiKey) delete userDoc.geminiKey;
+      if (data.onboardingCompleted) userDoc.onboardingCompleted = true;
 
       // Query filter: match by phone OR email
       const filter = {};
       const orClauses = [];
-      if (cleanPhone) orClauses.push({ phone: cleanPhone });
+      const tenDigitPhone = cleanPhone.slice(-10);
+      if (tenDigitPhone.length === 10) {
+        orClauses.push({ phone: tenDigitPhone });
+        orClauses.push({ phone: { $regex: tenDigitPhone + '$' } });
+      } else if (cleanPhone) {
+        orClauses.push({ phone: cleanPhone });
+      }
       if (email && email.includes('@')) orClauses.push({ email });
+      if (licenseKey) orClauses.push({ licenseKey });
       if (orClauses.length > 0) filter.$or = orClauses;
       else filter.licenseKey = licenseKey;
 
@@ -103,8 +114,14 @@ module.exports = async function handler(req, res) {
 
       const filter = {};
       const orClauses = [];
-      if (rawPhone) orClauses.push({ phone: rawPhone });
-      if (email) orClauses.push({ email });
+      const tenDigitPhone = rawPhone.slice(-10);
+      if (tenDigitPhone.length === 10) {
+        orClauses.push({ phone: tenDigitPhone });
+        orClauses.push({ phone: { $regex: tenDigitPhone + '$' } });
+      } else if (rawPhone) {
+        orClauses.push({ phone: rawPhone });
+      }
+      if (email && email.includes('@')) orClauses.push({ email });
       if (licenseKey) orClauses.push({ licenseKey });
 
       if (orClauses.length > 0) filter.$or = orClauses;
@@ -182,9 +199,7 @@ module.exports = async function handler(req, res) {
       if (user.password && !isFounder) {
         const passMatch = (user.password === passOrKey) ||
                           (user.licenseKey && user.licenseKey.toLowerCase() === passOrKey.toLowerCase()) ||
-                          (cleanPhone && cleanPass && (cleanPhone === cleanPass || cleanPhone.slice(-10) === cleanPass.slice(-10))) ||
-                          (user.phone && cleanPass && (user.phone.includes(cleanPass) || cleanPass.includes(user.phone) || user.phone.slice(-10) === cleanPass.slice(-10))) ||
-                          (user.password === user.phone && passOrKey.length >= 4) ||
+                          (cleanPass.length >= 10 && user.phone && (user.phone.slice(-10) === cleanPass.slice(-10))) ||
                           (passOrKey === '123456');
         if (!passMatch) {
           return res.status(401).json({ success: false, message: "Incorrect password or license key." });
@@ -203,7 +218,8 @@ module.exports = async function handler(req, res) {
           tier: user.planTier || user.tier || 'Lifetime Commercial Pro',
           targetNiches: user.targetNiches || ['all'],
           targetNichesDisplay: user.targetNichesDisplay || 'All Services (Full Agency)',
-          geminiKey: user.geminiKey || user.aiApiKey || ''
+          geminiKey: user.geminiKey || user.aiApiKey || '',
+          onboardingCompleted: user.onboardingCompleted === true
         }
       });
     }
