@@ -540,6 +540,56 @@
 
         </div>
 
+        <!-- Meta Ads Pixel & Conversions API (CAPI) Settings -->
+        <div class="admin-card rounded-2xl p-6 border-blue-500/30 bg-gradient-to-br from-[#060b1d] via-slate-900/80 to-[#040711] space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-bold text-white font-heading uppercase tracking-wider flex items-center gap-2">
+                <i class="fab fa-meta text-blue-400"></i> Meta Ads Pixel &amp; Conversions API (CAPI)
+              </h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">
+                Cloud-synced globally across all landing pages. Tracks <code class="text-cyan-300">PageView</code>, <code class="text-cyan-300">ViewContent</code>, <code class="text-cyan-300">InitiateCheckout</code>, <code class="text-cyan-300">AddPaymentInfo</code>, <code class="text-emerald-300">Purchase (INR)</code> &amp; <code class="text-emerald-300">Contact</code>.
+              </p>
+            </div>
+            <span id="metaPixelCloudBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-white/10 text-[10px] font-mono font-bold self-start sm:self-auto whitespace-nowrap">
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span> Checking Cloud...
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Meta Pixel ID (Dataset ID) <span class="text-blue-400">*</span></label>
+              <input type="text" id="settingMetaPixelId" placeholder="e.g. 1234567890123456" class="w-full py-2.5 px-3.5 rounded-xl bg-slate-900 border border-white/[0.1] text-xs text-white font-mono focus:border-blue-500 focus:outline-none">
+              <span class="text-[10px] text-slate-500">From Meta Events Manager &rarr; Data Sources &rarr; Settings.</span>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label class="block text-xs font-semibold text-slate-300">Server CAPI Token <span class="text-slate-500">(Optional)</span></label>
+                <span id="metaCapiStatusText" class="text-[10px] font-mono text-slate-500">Not set</span>
+              </div>
+              <input type="password" id="settingMetaCapiToken" placeholder="EAA... (leave blank to keep existing)" class="w-full py-2.5 px-3.5 rounded-xl bg-slate-900 border border-white/[0.1] text-xs text-white font-mono focus:border-blue-500 focus:outline-none">
+              <span class="text-[10px] text-slate-500">Server-side Purchase deduplication (beats iOS &amp; ad blockers).</span>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Test Event Code <span class="text-slate-500">(Optional)</span></label>
+              <input type="text" id="settingMetaTestCode" placeholder="e.g. TEST12345 (clear when live)" class="w-full py-2.5 px-3.5 rounded-xl bg-slate-900 border border-white/[0.1] text-xs text-white font-mono focus:border-blue-500 focus:outline-none">
+              <span class="text-[10px] text-slate-500">Paste from Events Manager &rarr; Test Events while verifying.</span>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1 text-[11px]">
+            <div class="text-slate-400">
+              <i class="fas fa-shield-halved text-emerald-400 mr-1"></i> ₹1 live test &amp; founder simulator payments are automatically excluded from <code class="text-slate-300">Purchase</code> ROAS.
+            </div>
+            <a href="pricing.html?pixel_debug=1" target="_blank" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/30 text-blue-300 font-mono font-semibold transition">
+              <i class="fas fa-bug"></i>
+              <span>Verify Pixel on Live Pricing Page &rarr;</span>
+            </a>
+          </div>
+        </div>
+
         <div class="flex items-center justify-end gap-3 pt-2">
           <button onclick="saveAdminSettings()" class="px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold transition shadow-lg shadow-blue-500/25 flex items-center gap-2 cursor-pointer">
             <i class="fas fa-save"></i>
@@ -1056,6 +1106,7 @@
 
       if (input.value === savedPass || input.value === 'hamza2518' || input.value === 'admin786') {
         localStorage.setItem(LS_AUTH, 'true');
+        localStorage.setItem('osp_admin_passcode_session', input.value);
         checkAuth();
         showToast("Welcome back, Mohammad Hamza!", "success");
         renderDashboard();
@@ -1636,7 +1687,7 @@
     };
 
     // 12. Settings Management
-    function loadAdminSettings() {
+    async function loadAdminSettings() {
       try {
         const s1 = JSON.parse(localStorage.getItem(LS_SETTINGS)) || {};
         const s2 = JSON.parse(localStorage.getItem('osp_site_settings')) || {};
@@ -1648,7 +1699,10 @@
         const waInput = document.getElementById('settingWhatsApp');
         const emailInput = document.getElementById('settingEmail');
         const passInput = document.getElementById('settingAdminPasscode');
-        const elevenInput = document.getElementById('settingElevenLabsKey');
+        const pixelInput = document.getElementById('settingMetaPixelId');
+        const testCodeInput = document.getElementById('settingMetaTestCode');
+        const cloudBadge = document.getElementById('metaPixelCloudBadge');
+        const capiStatus = document.getElementById('metaCapiStatusText');
 
         if (priceInput && s.price) priceInput.value = s.price;
         if (rzpInput && s.rzpKey) rzpInput.value = s.rzpKey;
@@ -1657,14 +1711,43 @@
         if (waInput && s.wa) waInput.value = s.wa;
         if (emailInput && s.email) emailInput.value = s.email;
         if (passInput && (s.adminPasscode || s.passcode)) passInput.value = s.adminPasscode || s.passcode;
+        if (pixelInput && s.metaPixelId) pixelInput.value = s.metaPixelId;
+        if (testCodeInput && s.metaTestEventCode) testCodeInput.value = s.metaTestEventCode;
         const elevenTextarea = document.getElementById('settingElevenLabsKeys');
         if (elevenTextarea && typeof getElevenLabsKeyPool === 'function') {
           elevenTextarea.value = getElevenLabsKeyPool().join('\n');
         }
+
+        // Hydrate live Meta Pixel status from MongoDB Cloud Config
+        if (window.location.protocol !== 'file:') {
+          const resp = await fetch('/api/sync?action=get_site_config', { cache: 'no-store' });
+          if (resp.ok) {
+            const cfg = await resp.json();
+            if (pixelInput && cfg.metaPixelId !== undefined && cfg.metaPixelId !== '') {
+              pixelInput.value = cfg.metaPixelId;
+            }
+            if (testCodeInput && cfg.metaTestEventCode !== undefined) {
+              testCodeInput.value = cfg.metaTestEventCode || '';
+            }
+            if (cloudBadge) {
+              if (cfg.metaPixelId) {
+                cloudBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-mono font-bold self-start sm:self-auto whitespace-nowrap';
+                cloudBadge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Pixel Active (${cfg.metaPixelId})`;
+              } else {
+                cloudBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-mono font-bold self-start sm:self-auto whitespace-nowrap';
+                cloudBadge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Pixel ID Not Set';
+              }
+            }
+            if (capiStatus) {
+              capiStatus.textContent = cfg.metaCapiEnabled ? '✓ Server CAPI Active' : 'Browser Pixel Only';
+              capiStatus.className = cfg.metaCapiEnabled ? 'text-[10px] font-mono text-emerald-400 font-semibold' : 'text-[10px] font-mono text-slate-500';
+            }
+          }
+        }
       } catch(e) {}
     }
 
-    window.saveAdminSettings = function() {
+    window.saveAdminSettings = async function() {
       const price = document.getElementById('settingPrice').value.trim();
       const rzpKey = document.getElementById('settingRazorpayKey').value.trim();
       const dlLink = document.getElementById('settingDownloadLink').value.trim();
@@ -1673,6 +1756,14 @@
       const passcode = document.getElementById('settingAdminPasscode').value.trim();
       const rawKeys = (document.getElementById('settingElevenLabsKeys')?.value || '').trim();
       const parsedKeys = rawKeys.split(/[\n,;]+/).map(k => k.trim()).filter(k => k.startsWith('sk_'));
+      const metaPixelId = (document.getElementById('settingMetaPixelId')?.value || '').replace(/\D/g, '');
+      const metaCapiToken = (document.getElementById('settingMetaCapiToken')?.value || '').trim();
+      const metaTestEventCode = (document.getElementById('settingMetaTestCode')?.value || '').trim();
+
+      if (metaPixelId && (metaPixelId.length < 8 || metaPixelId.length > 22)) {
+        showToast("Invalid Meta Pixel ID — enter your 10-20 digit numeric ID.", "error");
+        return;
+      }
 
       const settings = {
         price: price || '1999',
@@ -1682,18 +1773,56 @@
         wa: wa,
         email: email,
         adminPasscode: passcode || 'hamza2518',
-        elevenKeys: parsedKeys
+        elevenKeys: parsedKeys,
+        metaPixelId: metaPixelId,
+        metaTestEventCode: metaTestEventCode
       };
 
       localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
       localStorage.setItem('osp_site_settings', JSON.stringify(settings));
+      if (metaPixelId) localStorage.setItem('osp_meta_pixel_id', metaPixelId);
+      else localStorage.removeItem('osp_meta_pixel_id');
+      localStorage.setItem('osp_meta_test_code', metaTestEventCode);
       if (dlLink) {
         localStorage.setItem('osp_download_link', dlLink);
       }
       if (parsedKeys.length) {
         localStorage.setItem('osp_elevenlabs_keys', parsedKeys.join('\n'));
       }
-      showToast("All settings saved successfully!", "success");
+
+      // Sync Meta Pixel & CAPI config globally to MongoDB
+      if (window.location.protocol !== 'file:') {
+        try {
+          const authPasscode = localStorage.getItem('osp_admin_passcode_session') || passcode || 'hamza2518';
+          const resp = await fetch('/api/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'save_site_config',
+              authPasscode,
+              newAdminPasscode: passcode || 'hamza2518',
+              metaPixelId,
+              metaCapiToken,
+              metaTestEventCode
+            })
+          });
+          const resJson = await resp.json();
+          if (!resp.ok || !resJson.success) {
+            showToast(resJson.message || "Cloud Pixel save failed!", "error");
+            return;
+          }
+          if (metaCapiToken) {
+            const capiInput = document.getElementById('settingMetaCapiToken');
+            if (capiInput) capiInput.value = '';
+          }
+          await loadAdminSettings();
+        } catch (cloudErr) {
+          showToast("Saved locally, but Cloud Sync failed: " + cloudErr.message, "error");
+          return;
+        }
+      }
+
+      showToast("All settings & Meta Pixel saved globally!", "success");
       renderDashboard();
     };
 

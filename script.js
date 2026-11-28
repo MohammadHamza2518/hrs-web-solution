@@ -36,6 +36,17 @@
     } catch(e) {}
   })();
 
+  // Ensure Meta Pixel engine is loaded even on pages without explicit <script src="meta-pixel.js">
+  (function ensureMetaPixelScript() {
+    if (window.HRS_META || document.querySelector('script[src*="meta-pixel.js"]')) return;
+    try {
+      const s = document.createElement('script');
+      s.src = 'meta-pixel.js';
+      s.async = true;
+      document.head.appendChild(s);
+    } catch (e) {}
+  })();
+
 /* ==========================================================================
    OUTREACH STUDIO PRO — CLIENT ACQUISITION CRM INTERACTIVE ENGINE
    Hero Tab Switcher | Agency ROI Engine | Checkout Modal | Pitch Inspector
@@ -43,6 +54,14 @@
 
 document.addEventListener('DOMContentLoaded', () => {
   const urlParams = new URLSearchParams(window.location.search);
+
+  // Meta Ads Plan & Auto-Checkout URL Deep-Linking (?plan=1999 | ?plan=3200 | ?checkout=1)
+  const adPlanParam = (urlParams.get('plan') || '').toLowerCase();
+  if (adPlanParam === '1999' || adPlanParam === 'custom' || adPlanParam === 'specialist') {
+    window.ospDefaultAdPlan = 'custom';
+  } else if (adPlanParam === '3200' || adPlanParam === 'bundle' || adPlanParam === 'master') {
+    window.ospDefaultAdPlan = 'bundle';
+  }
 
   // Instant Reset Param (?reset=1) for testing fresh buyer experience
   if (urlParams.get('reset') === '1') {
@@ -304,8 +323,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const modal = document.getElementById('checkoutModal');
+    const resolvedPlanType = planType || window.ospDefaultAdPlan;
     if (modal && typeof window.toggleNicheSelection === 'function') {
-      if (planType === 'custom') {
+      if (resolvedPlanType === 'custom') {
         window.toggleNicheSelection('web_dev');
       } else {
         window.toggleNicheSelection('all');
@@ -318,8 +338,10 @@ document.addEventListener('DOMContentLoaded', () => {
       localStorage.removeItem('osp_license_paid');
     }
     if (modal) {
+      let showingCheckoutForm = true;
       if (formView && successView) {
         if (localStorage.getItem('osp_license_paid')) {
+          showingCheckoutForm = false;
           // If already paid, automatically show the unlocked download screen!
           formView.classList.add('hidden');
           successView.classList.remove('hidden');
@@ -357,6 +379,19 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       modal.classList.remove('hidden');
       document.body.style.overflow = 'hidden';
+
+      if (showingCheckoutForm && window.HRS_META && typeof window.HRS_META.track === 'function') {
+        const isAllSelected = window.selectedNichesState && window.selectedNichesState.includes('all');
+        const icValue = isAllSelected ? 3200 : 1999;
+        window.HRS_META.track('InitiateCheckout', {
+          content_name: isAllSelected ? 'Outreach Studio Pro - Master Bundle (₹3,200)' : 'Outreach Studio Pro - Specialist Plan (₹1,999)',
+          content_ids: [isAllSelected ? 'osp_master_3200' : 'osp_specialist_1999'],
+          content_type: 'product',
+          currency: 'INR',
+          value: icValue,
+          num_items: 1
+        });
+      }
     }
   };
 
@@ -878,6 +913,23 @@ document.addEventListener('DOMContentLoaded', () => {
         payBtn.innerHTML = originalBtnHtml;
       }
     });
+
+    if (!isLiveTestMode && window.HRS_META && typeof window.HRS_META.track === 'function') {
+      const apiVal = isAllBundle ? 3200 : 1999;
+      window.HRS_META.track('AddPaymentInfo', {
+        content_name: planTitle,
+        content_ids: [isAllBundle ? 'osp_master_3200' : 'osp_specialist_1999'],
+        content_type: 'product',
+        currency: 'INR',
+        value: apiVal,
+        num_items: 1
+      }, {
+        name: name,
+        phone: cleanPhone,
+        email: email || ''
+      });
+    }
+
     rzp.open();
   };
 
@@ -1201,6 +1253,23 @@ document.addEventListener('DOMContentLoaded', () => {
       badgeText.textContent = `Payment Confirmed (₹${Number(paidAmt).toLocaleString('en-IN')})`;
     }
 
+    if (window.HRS_META && typeof window.HRS_META.track === 'function') {
+      const pVal = Number(paidAmt) || 1999;
+      window.HRS_META.track('Purchase', {
+        value: pVal,
+        currency: 'INR',
+        content_ids: [pVal >= 3000 ? 'osp_master_3200' : 'osp_specialist_1999'],
+        content_name: planName,
+        content_type: 'product',
+        num_items: 1,
+        order_id: paymentId
+      }, {
+        name: customer.name,
+        phone: customer.phone,
+        email: customer.email || ''
+      }, 'pur_' + paymentId);
+    }
+
     if (successWhatsAppBtn) {
       const waMsg = encodeURIComponent(
         `Hi Hamza, I have successfully paid Rs ${Number(paidAmt).toLocaleString('en-IN')} for ${planName} via Razorpay! 🎉\n\n` +
@@ -1292,5 +1361,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   };
 
+  // Auto-open checkout if ?checkout=1 / ?checkout=open / ?buy=1 or ?reset=1 triggered
+  const autoCheckoutParam = (urlParams.get('checkout') || urlParams.get('buy') || '').toLowerCase();
+  if (autoCheckoutParam === '1' || autoCheckoutParam === 'open' || autoCheckoutParam === 'true' || sessionStorage.getItem('osp_auto_open_modal') === 'true') {
+    sessionStorage.removeItem('osp_auto_open_modal');
+    if (typeof window.openCheckoutModal === 'function') {
+      setTimeout(() => window.openCheckoutModal(window.ospDefaultAdPlan), 150);
+    }
+  }
 
 });
