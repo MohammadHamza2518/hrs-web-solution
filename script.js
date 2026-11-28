@@ -323,7 +323,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const modal = document.getElementById('checkoutModal');
-    const resolvedPlanType = planType || window.ospDefaultAdPlan;
+    const resolvedPlanType = planType || window.ospDefaultAdPlan || 'custom';
+
+    // Secondary pages (features, how-it-works, leads-vault, contact) lack full Razorpay form: route directly to Razorpay pricing checkout
+    if (!document.getElementById('btnRazorpayPay')) {
+      const targetPlan = resolvedPlanType === 'bundle' ? '3200' : '1999';
+      window.location.href = (window.location.protocol === 'file:' ? 'pricing.html' : '/pricing') + `?plan=${targetPlan}&checkout=1`;
+      return;
+    }
+
     if (modal && typeof window.toggleNicheSelection === 'function') {
       if (resolvedPlanType === 'custom') {
         window.toggleNicheSelection('web_dev');
@@ -1217,7 +1225,8 @@ document.addEventListener('DOMContentLoaded', () => {
             phone: customer.phone,
             email: customer.email || '',
             licenseKey: randomKey,
-            planTier: customer.planTier || 'Lifetime Commercial Pro',
+            amount: customer.amount || 1999,
+            planTier: customer.planTier || (customer.amount === 3200 ? 'All Services Master Bundle' : 'Custom Specialist Plan'),
             targetNiches: nichesList,
             targetNichesDisplay: nichesDisplay,
             password: customer.phone.replace(/\D/g, '') || '123456'

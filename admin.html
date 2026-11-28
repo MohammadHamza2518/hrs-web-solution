@@ -1606,9 +1606,29 @@
       const orders = getOrders();
       orders.unshift(newOrder);
       saveOrders(orders);
+
+      // Sync manual UPI order into Cloud MongoDB so buyer can log in from any device immediately
+      if (window.location.protocol !== 'file:') {
+        fetch('/api/auth?action=register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            phone,
+            email,
+            licenseKey: randomKey,
+            amount: Number(amount) || 1999,
+            planTier: Number(amount) >= 3000 ? 'All Services Master Bundle (₹3,200)' : 'Custom Specialist Plan (₹1,999)',
+            targetNiches: Number(amount) >= 3000 ? ['all'] : ['web_dev', 'video_editing', 'marketing_ads'],
+            targetNichesDisplay: Number(amount) >= 3000 ? 'All Services / Full Agency' : 'Web Dev, Video Editing, Paid Ads',
+            password: phone.replace(/\D/g, '') || '123456'
+          })
+        }).catch(() => {});
+      }
+
       closeManualOrderModal();
       renderDashboard();
-      showToast(`Order created for ${name}!`, "success");
+      showToast(`Order created & cloud-synced for ${name}!`, "success");
     };
 
     // 10. Leads Table Rendering

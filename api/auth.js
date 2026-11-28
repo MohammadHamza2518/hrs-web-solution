@@ -85,12 +85,17 @@ module.exports = async function handler(req, res) {
       await usersCol.updateOne(filter, { $set: userDoc, $setOnInsert: { createdAt: new Date() } }, { upsert: true });
 
       // Record Order log
+      const parsedAmt = Number(data.amount) || (
+        (planTier.includes('3,200') || planTier.includes('3200') || planTier.toLowerCase().includes('master') || planTier.toLowerCase().includes('bundle') || (Array.isArray(targetNiches) && targetNiches.includes('all')))
+          ? 3200
+          : 1999
+      );
       await ordersCol.insertOne({
         name,
         phone: cleanPhone || rawPhone,
         email,
         licenseKey,
-        amount: planTier.includes('3,200') ? 3200 : 1999,
+        amount: parsedAmt,
         planTier,
         date: new Date().toISOString()
       });

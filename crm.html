@@ -2835,6 +2835,9 @@
             initDailyLimits();
             initWaCooldown();
             initCategoryWorkspace();
+            if (typeof initDedicatedScraperStudio === 'function') {
+                initDedicatedScraperStudio();
+            }
             loadStats();
             loadLeads();
         });
@@ -4433,54 +4436,46 @@ function getInitialGlobalLeads() {
                 const data = await resp.json();
 
                 if (data.success && data.exists) {
-                    // 1. Sync User Custom Pipeline Leads
+                    // 1. Sync User Custom Pipeline Leads (non-destructive merge preserving both pre-loaded defaults & cloud progress)
                     if (Array.isArray(data.leads) && data.leads.length > 0) {
-                        if (isColdBoot) {
-                            // On new device/clean browser, adopt user's cloud pipeline directly
-                            leadsVault = data.leads;
+                        const cloudMap = new Map();
+                        data.leads.forEach(cl => {
+                            const k = cl.id || cl.business_name || cl.name;
+                            if (k) cloudMap.set(k, cl);
+                        });
+
+                        let changed = false;
+                        // Merge cloud progress (statuses, pitches, timestamps, notes) into local defaults
+                        leadsVault.forEach(localLead => {
+                            const k = localLead.id || localLead.business_name || localLead.name;
+                            if (cloudMap.has(k)) {
+                                const cl = cloudMap.get(k);
+                                if (cl.status && cl.status !== localLead.status) {
+                                    localLead.status = cl.status;
+                                    changed = true;
+                                }
+                                if (cl.sent_at) localLead.sent_at = cl.sent_at;
+                                if (cl.email_sent_at) localLead.email_sent_at = cl.email_sent_at;
+                                if (cl.pitch) localLead.pitch = cl.pitch;
+                                if (cl.notes) localLead.notes = cl.notes;
+                            }
+                        });
+
+                        // Add custom scraped/manual leads added from other devices (only real lead objects with business_name/name)
+                        data.leads.forEach(cl => {
+                            if (!cl || (!cl.business_name && !cl.name)) return;
+                            const k = cl.id || cl.business_name || cl.name;
+                            if (!leadsVault.some(l => (l.id || l.business_name || l.name) === k)) {
+                                leadsVault.unshift(cl);
+                                changed = true;
+                            }
+                        });
+
+                        if (changed || isColdBoot) {
                             window.leadsVault = leadsVault;
                             try { localStorage.setItem(LS_LEADS, JSON.stringify(leadsVault)); } catch(e) {}
                             if (typeof loadStats === 'function') loadStats();
                             if (typeof loadLeads === 'function') loadLeads();
-                        } else {
-                            let changed = false;
-                            const cloudMap = new Map();
-                            data.leads.forEach(cl => {
-                                const k = cl.id || cl.business_name || cl.name;
-                                if (k) cloudMap.set(k, cl);
-                            });
-
-                            // Merge cloud progress (statuses, pitches, timestamps, notes) into local vault
-                            leadsVault.forEach(localLead => {
-                                const k = localLead.id || localLead.business_name || localLead.name;
-                                if (cloudMap.has(k)) {
-                                    const cl = cloudMap.get(k);
-                                    if (cl.status && cl.status !== localLead.status) {
-                                        localLead.status = cl.status;
-                                        changed = true;
-                                    }
-                                    if (cl.sent_at) localLead.sent_at = cl.sent_at;
-                                    if (cl.email_sent_at) localLead.email_sent_at = cl.email_sent_at;
-                                    if (cl.pitch) localLead.pitch = cl.pitch;
-                                    if (cl.notes) localLead.notes = cl.notes;
-                                }
-                            });
-
-                            // Add custom leads added from other devices
-                            data.leads.forEach(cl => {
-                                const k = cl.id || cl.business_name || cl.name;
-                                if (!leadsVault.some(l => (l.id || l.business_name || l.name) === k)) {
-                                    leadsVault.unshift(cl);
-                                    changed = true;
-                                }
-                            });
-
-                            if (changed) {
-                                window.leadsVault = leadsVault;
-                                try { localStorage.setItem(LS_LEADS, JSON.stringify(leadsVault)); } catch(e) {}
-                                if (typeof loadStats === 'function') loadStats();
-                                if (typeof loadLeads === 'function') loadLeads();
-                            }
                         }
                     }
 
