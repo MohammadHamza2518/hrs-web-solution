@@ -9,8 +9,8 @@
   const LS_TEST_CODE_KEY = 'osp_meta_test_code';
   const LS_CAPI_ENABLED_KEY = 'osp_meta_capi_enabled';
 
-  // Optional static fallback if you ever want to hardcode your Pixel ID directly here:
-  const HARDCODED_PIXEL_ID = '';
+  // Active Meta Pixel ID (instant 0ms init; can also be overridden from /admin Cloud Settings):
+  const HARDCODED_PIXEL_ID = '4291564931134181';
 
   const state = {
     __initialized: true,
@@ -284,7 +284,7 @@
     }
 
     // Immediate local/cached Pixel ID (zero-delay firing)
-    const cachedId = cleanPixelId(window.HRS_META_PIXEL_ID || HARDCODED_PIXEL_ID || localStorage.getItem(LS_PIXEL_KEY));
+    const cachedId = cleanPixelId(window.HRS_META_PIXEL_ID || localStorage.getItem(LS_PIXEL_KEY) || HARDCODED_PIXEL_ID);
     try {
       state.capiEnabled = localStorage.getItem(LS_CAPI_ENABLED_KEY) === 'true';
       state.testEventCode = localStorage.getItem(LS_TEST_CODE_KEY) || '';
